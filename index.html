@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <title>Galaga Style Shooter</title>
+  <style>
+    body {
+      margin: 0;
+      background: #000;
+      color: #fff;
+      text-align: center;
+    }
+
+    canvas {
+      background: #000;
+      display: block;
+      margin: 0 auto;
+    }
+  </style>
+</head>
+
+<body>
+  <h1 style="color: white;">Galaga-Style Shooter Game</h1>
+  <p>Use ←/→ (Left/Right arrows) or A/D to move, and Spacebar (or ↑ Up arrow) to shoot. Press R to restart after Game
+    Over.</p>
+  <canvas id="gameCanvas" width="800" height="600"></canvas>
+  <script>
+    (function () {
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+
+      let player, bullets, enemies, score, gameOver, victoryAchieved;
+      let keys = {};
+      let spawnInterval, spawnTimer;
+      let lastTime, lastShotTime;
+      const shotInterval = 250;
+      const VICTORY_SCORE = 20; // Updated score needed to win (from 20 to 50)
+
+      // Load images
+      const playerImg = new Image();
+      playerImg.src = 'finalPlayerShip.png';
+
+      const enemyImg = new Image();
+      enemyImg.src = 'updatedEnemyOrange.png';
+
+      // Add the new enemy ship image
+      const enemy2Img = new Image();
+      enemy2Img.src = 'enemy2Final.png';
+
+      // Enemy laser image
+      const enemyLaserImg = new Image();
+      enemyLaserImg.src = 'enemyLaser.png';
+
+      // Add background image
+      const backgroundImg = new Image();
+      backgroundImg.src = 'spaceBG.webp';
+
+      // Replace GIF with static explosion image
+      const explosionImg = new Image();
+      explosionImg.src = 'explosionLast.png';
+
+      // Add power-up image
+      const powerUpImg = new Image();
+      powerUpImg.src = 'powerUpFinal.png';
+
+      // Add enemy lasers array and explosions array
+      let enemyLasers = [];
+      let explosions = [];
+      let powerUps = [];
+      let powerUpActive = false;
+      let powerUpTimeLeft = 0;
+      let powerUpObtained = false; // New flag to track if player has ever obtained a power-up
+      const POWER_UP_DURATION = 20000; // 20 seconds in milliseconds
+      const CHAIN_REACTION_RADIUS = 200; // 200 pixels radius for chain reaction
+      const POWER_UP_SPAWN_CHANCE = 0.20; // 20% chance to spawn a power-up
+
+      function initGame() {
+        player = {
+          x: canvas.width / 2,
+          y: canvas.height - 80,
+          width: 60,
+          height: 60,
+          speed: 250
+        };
+        bullets = [];
+        enemies = [];
+        enemyLasers = []; // Initialize enemy lasers
+        explosions = []; // Initialize explosions
+        powerUps = []; // Initialize power-ups
+        powerUpActive = false;
+        powerUpTimeLeft = 0;
+        powerUpObtained = false; // Reset the flag when starting a new game
+        score = 0;
+        keys = {};
+        gameOver = false;
+        victoryAchieved = false;
+        spawnInterval = 1500; // Increased from 1200 (20% slower spawning)
+        spawnTimer = 0;
+        lastTime = performance.now();
+        lastShotTime = 0;
+        
+        // Handle victory container animation
+        const victoryContainer = document.getElementById('victoryContainer');
+        if (victoryContainer && victoryContainer.style.display !== 'none') {
+          victoryContainer.style.top = '-100%'; // Reset position
+          setTimeout(() => {
+            victoryContainer.style.display = 'none';
+          }, 800);
+        }
+        
+        // Handle game over container animation
+        const gameOverContainer = document.getElementById('gameOverContainer');
+        if (gameOverContainer && gameOverContainer.style.display !== 'none') {
+          gameOverContainer.style.top = '-100%'; // Reset position
+          setTimeout(() => {
+            gameOverContainer.style.display = 'none';
+          }, 800);
+        }
+      }
+
+      document.addEventListener('keydown', function (e) {
+        keys[e.key] = true;
+        if (["ArrowLeft", "ArrowRight", "ArrowUp", " "].includes(e.key)) e.preventDefault();
+        if ((gameOver || victoryAchieved) && (e.key === 'r' || e.key === 'R')) {
+          const victoryContainer = document.getElementById('victoryContainer');
+          if (victoryContainer) {
+            // Animate out before hiding
+            victoryContainer.style.top = '-100%';
+            setTimeout(() => {
+              victoryContainer.style.display = 'none';
+              initGame();
+              requestAnimationFrame(gameLoop);
+            }, 800); // Match the transition duration
+            return; // Prevent double initialization
+          }
+          
+          const gameOverContainer = document.getElementById('gameOverContainer');
+          if (gameOverContainer) {
+            // Animate out before hiding
+            gameOverContainer.style.top = '-100%';
+            setTimeout(() => {
+              gameOverContainer.style.display = 'none';
+              initGame();
+              requestAnimationFrame(gameLoop);
+            }, 800); // Match the transition duration
+            return; // Prevent double initialization
+          }
+          
+          // If neither container exists, just initialize the game
+          initGame();
+          requestAnimationFrame(gameLoop);
+        }
+      });
+
+      document.addEventListener('keyup', function (e) { keys[e.key] = false; });
+
+      function update(dt) {
+        let moveX = 0;
+        if (keys['ArrowLeft'] || keys['a']) moveX -= player.speed * dt;
+        if (keys['ArrowRight'] || keys['d']) moveX += player.speed * dt;
+        player.x = Math.max(player.width / 2, Math.min(canvas.width - player.width / 2, player.x + moveX));
+
+        // Update power-up timer if active
+        if (powerUpActive) {
+          powerUpTimeLeft -= dt * 1000;
+          if (powerUpTimeLeft <= 0) {
+            powerUpActive = false;
+          }
+        }
+
+        // Different shooting behavior based on power-up status
+        if ((keys[' '] || keys['ArrowUp'] || keys['w']) && performance.now() - lastShotTime > (powerUpActive ? 400 : shotInterval)) {
+          if (powerUpActive) {
+            // Green bomb (wider)
+            bullets.push({ 
+              x: player.x, 
+              y: player.y - 20, 
+              width: 15, 
+              height: 15, 
+              speed: 350,
+              isPowered: true 
+            });
+          } else {
+            // Regular bullet
+            bullets.push({ 
+              x: player.x, 
+              y: player.y - 20, 
+              width: 5, 
+              height: 12, 
+              speed: 400,
+              isPowered: false 
+            });
+          }
+          lastShotTime = performance.now();
+        }
+
+        // Update bullet positions
+        for (let i = bullets.length - 1; i >= 0; i--) {
+          // Store previous position for collision detection
+          let prevY = bullets[i].y;
+          
+          // Update position
+          bullets[i].y -= bullets[i].speed * dt;
+          
+          // Check if bullet went off screen
+          if (bullets[i].y + bullets[i].height < 0) {
+            bullets.splice(i, 1);
+            continue;
+          }
+          
+          // Check for collision with power-ups
+          let bulletRemoved = false;
+          for (let j = powerUps.length - 1; j >= 0; j--) {
+            let powerUp = powerUps[j];
+            
+            if (
+              bullets[i].x - bullets[i].width/2 < powerUp.x + powerUp.width/2 &&
+              bullets[i].x + bullets[i].width/2 > powerUp.x - powerUp.width/2 &&
+              bullets[i].y < powerUp.y + powerUp.height &&
+              bullets[i].y + bullets[i].height > powerUp.y
+            ) {
+              // Activate power-up
+              powerUpActive = true;
+              powerUpTimeLeft = POWER_UP_DURATION;
+              powerUpObtained = true; // Mark that player has obtained a power-up
+              
+              powerUps.splice(j, 1);
+              bullets.splice(i, 1);
+              bulletRemoved = true;
+              break;
+            }
+          }
+          
+          if (bulletRemoved) continue;
+          
+          // Check for collision with any enemy
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            let en = enemies[j];
+            
+            // More precise collision detection that accounts for movement between frames
+            if (
+              bullets[i].x - bullets[i].width/2 < en.x + en.width/2 &&
+              bullets[i].x + bullets[i].width/2 > en.x - en.width/2 &&
+              ((bullets[i].y < en.y + en.height && bullets[i].y > en.y) || 
+               (prevY > en.y + en.height && bullets[i].y < en.y + en.height))
+            ) {
+              // Reduce enemy health
+              en.health--;
+              
+              // Create a small hit effect
+              if (en.health > 0) {
+                // Just a small flash effect for a hit that doesn't destroy
+                createHitEffect(en.x, en.y);
+                
+                // Remove only the bullet
+                bullets.splice(i, 1);
+                bulletRemoved = true;
+                break;
+              }
+              
+              // If health is now 0, destroy the enemy
+              // Create explosion at enemy position
+              createExplosion(en.x, en.y);
+              
+              // Check if we should spawn a power-up
+              if (Math.random() < POWER_UP_SPAWN_CHANCE && !powerUpObtained) {
+                powerUps.push({
+                  x: en.x,
+                  y: en.y,
+                  width: 40,
+                  height: 40,
+                  speed: 50
+                });
+              }
+              
+              // Store the position of the destroyed enemy for chain reaction
+              const destroyedX = en.x;
+              const destroyedY = en.y;
+              
+              // Remove the enemy and increment score
+              enemies.splice(j, 1);
+              score += 1;
+              
+              // If this is a powered bullet, check for chain reaction
+              if (bullets[i].isPowered) {
+                // Add visual effect for the explosion radius
+                createExplosionRadius(destroyedX, destroyedY, CHAIN_REACTION_RADIUS);
+                
+                // Find all enemies within the chain reaction radius
+                let enemiesDestroyed = 0;
+                for (let k = enemies.length - 1; k >= 0; k--) {
+                  let otherEnemy = enemies[k];
+                  let distance = Math.sqrt(
+                    Math.pow(destroyedX - otherEnemy.x, 2) + 
+                    Math.pow(destroyedY - otherEnemy.y, 2)
+                  );
+                  
+                  if (distance <= CHAIN_REACTION_RADIUS) {
+                    // Chain reaction destroys enemies regardless of health
+                    createExplosion(otherEnemy.x, otherEnemy.y);
+                    
+                    // Remove the enemy and increment score
+                    enemies.splice(k, 1);
+                    score += 1;
+                    enemiesDestroyed++;
+                  }
+                }
+                
+                // Log how many enemies were destroyed in the chain reaction
+                if (enemiesDestroyed > 0) {
+                  console.log(`Chain reaction destroyed ${enemiesDestroyed} additional enemies!`);
+                }
+              }
+              
+              // Remove the bullet
+              bullets.splice(i, 1);
+              bulletRemoved = true;
+              
+              // Check for victory condition
+              if (score >= VICTORY_SCORE) {
+                victoryAchieved = true;
+                showVictoryScreen();
+              }
+              
+              break;
+            }
+          }
+          
+          if (bulletRemoved) continue;
+        }
+
+        // Update power-ups
+        for (let i = powerUps.length - 1; i >= 0; i--) {
+          powerUps[i].y += powerUps[i].speed * dt;
+          
+          // Remove if off screen
+          if (powerUps[i].y > canvas.height) {
+            powerUps.splice(i, 1);
+          }
+        }
+
+        // Update enemy positions and spawn new enemies
+        spawnTimer += dt * 1000;
+        if (spawnTimer > spawnInterval) {
+          // Determine if this will be a regular or advanced enemy (20% chance for advanced)
+          const isAdvancedEnemy = Math.random() < 0.2;
+          
+          const enemy = {
+            x: Math.random() * (canvas.width - 60) + 30,
+            y: -50,
+            width: 60,
+            height: 60,
+            speed: isAdvancedEnemy ? 43 : 50, // Reduced from 48 to 43 (about 10% slower)
+            isAdvanced: isAdvancedEnemy,
+            health: isAdvancedEnemy ? 2 : 1,
+            lastShot: 0,
+            shotInterval: isAdvancedEnemy ? (1000 + Math.random() * 1500) : 2000 + Math.random() * 3000,
+            moveDirection: Math.random() > 0.5 ? 1 : -1,
+            moveTimer: 0,
+            moveInterval: 1500
+          };
+          
+          enemies.push(enemy);
+          spawnTimer = 0;
+          spawnInterval = Math.max(600, spawnInterval * 0.98); // Increased minimum from 500 to 600
+        }
+
+        // Update existing enemies
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          let enemy = enemies[j];
+          
+          // Basic vertical movement for all enemies
+          enemy.y += enemy.speed * dt;
+          
+          // Advanced enemies have additional behaviors
+          if (enemy.isAdvanced) {
+            // Horizontal movement
+            enemy.moveTimer += dt * 1000;
+            if (enemy.moveTimer > enemy.moveInterval) {
+              enemy.moveDirection *= -1; // Change direction
+              enemy.moveTimer = 0;
+            }
+            
+            // Move horizontally
+            enemy.x += enemy.moveDirection * 50 * dt;
+            
+            // Keep within screen bounds
+            if (enemy.x < enemy.width/2) {
+              enemy.x = enemy.width/2;
+              enemy.moveDirection = 1;
+            } else if (enemy.x > canvas.width - enemy.width/2) {
+              enemy.x = canvas.width - enemy.width/2;
+              enemy.moveDirection = -1;
+            }
+            
+            // Shooting logic for advanced enemies
+            enemy.lastShot += dt * 1000;
+            if (enemy.lastShot > enemy.shotInterval) {
+              enemyLasers.push({
+                x: enemy.x,
+                y: enemy.y + enemy.height/2,
+                width: 3,
+                height: 10,
+                speed: 200
+              });
+              enemy.lastShot = 0;
+            }
+          }
+          
+          // Remove enemies that go off screen
+          if (enemy.y > canvas.height) {
+            enemies.splice(j, 1);
+          }
+        }
+        
+        // Update enemy lasers
+        for (let i = enemyLasers.length - 1; i >= 0; i--) {
+          let laser = enemyLasers[i];
+          
+          // Move laser down
+          laser.y += laser.speed * dt;
+          
+          // Remove if off screen
+          if (laser.y > canvas.height) {
+            enemyLasers.splice(i, 1);
+            continue;
+          }
+          
+          // Check collision with player
+          if (
+            laser.x - laser.width/2 < player.x + player.width/2 &&
+            laser.x + laser.width/2 > player.x - player.width/2 &&
+            laser.y < player.y + player.height/2 &&
+            laser.y + laser.height > player.y - player.height/2
+          ) {
+            gameOver = true;
+            break;
+          }
+        }
+
+        // Check for player-enemy collisions
+        for (let j = 0; j < enemies.length; j++) {
+          let en = enemies[j];
+          if (player.x < en.x + en.width/2 && 
+              player.x + player.width > en.x - en.width/2 && 
+              player.y < en.y + en.height && 
+              player.y + player.height > en.y) {
+            gameOver = true;
+          }
+        }
+
+        // Update explosions with fade in/out effect
+        for (let i = explosions.length - 1; i >= 0; i--) {
+          let explosion = explosions[i];
+          explosion.timeLeft -= dt * 1000;
+          
+          // Handle fade in/out transitions
+          if (explosion.fadeIn) {
+            // Very fast fade in (over ~50ms)
+            explosion.opacity = Math.min(1, explosion.opacity + dt * 20); 
+            if (explosion.opacity >= 1) {
+              explosion.fadeIn = false;
+            }
+          } else {
+            // Start fade out during the last 300ms
+            if (explosion.timeLeft < 300) {
+              explosion.opacity = Math.max(0, explosion.timeLeft / 300);
+            }
+          }
+          
+          // Remove when animation is complete
+          if (explosion.timeLeft <= 0) {
+            explosions.splice(i, 1);
+          }
+        }
+      }
+
+      function draw() {
+        // Draw background image
+        if (backgroundImg.complete) {
+          ctx.drawImage(backgroundImg, 0, 0, canvas.width, canvas.height);
+        } else {
+          // Fallback to black if image isn't loaded yet
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        // Draw power-ups
+        powerUps.forEach(powerUp => {
+          ctx.drawImage(powerUpImg, 
+            powerUp.x - powerUp.width/2, 
+            powerUp.y - powerUp.height/2, 
+            powerUp.width, 
+            powerUp.height);
+        });
+
+        // Draw explosions with opacity for fade effect
+        explosions.forEach(explosion => {
+          // Save current context state
+          ctx.save();
+          // Set global alpha for transparency
+          ctx.globalAlpha = explosion.opacity;
+          
+          if (explosion.isRadius) {
+            // Draw explosion radius as a semi-transparent green circle
+            ctx.fillStyle = 'rgba(0, 255, 0, 0.2)';
+            ctx.beginPath();
+            ctx.arc(explosion.x, explosion.y, explosion.width/2, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (explosion.isHit) {
+            // Draw hit effect as a white flash
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.beginPath();
+            ctx.arc(explosion.x, explosion.y, explosion.width/2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Draw the regular explosion image
+            ctx.drawImage(explosionImg, 
+              explosion.x - explosion.width/2, 
+              explosion.y - explosion.height/2, 
+              explosion.width, 
+              explosion.height);
+          }
+          
+          // Restore context state
+          ctx.restore();
+        });
+
+        // Draw player ship
+        ctx.drawImage(playerImg, player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
+
+        // Draw bullets (regular or powered)
+        bullets.forEach(b => {
+          if (b.isPowered) {
+            // Draw green bomb
+            ctx.fillStyle = '#0f0';
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.width/2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Draw regular yellow bullet
+            ctx.fillStyle = '#ff0';
+            ctx.fillRect(b.x - b.width / 2, b.y, b.width, b.height);
+          }
+        });
+        
+        // Draw enemy lasers
+        ctx.fillStyle = '#f00'; // Red lasers
+        enemyLasers.forEach(laser => ctx.fillRect(laser.x - laser.width/2, laser.y, laser.width, laser.height));
+
+        // Draw enemies with the appropriate sprite and health indicator for advanced enemies
+        enemies.forEach(en => {
+          if (en.isAdvanced) {
+            ctx.drawImage(enemy2Img, en.x - en.width / 2, en.y, en.width, en.height);
+            
+            // Draw health indicator for advanced enemies
+            if (en.health < 2) {
+              // Draw a damage indicator (red overlay) when health is reduced
+              ctx.save();
+              ctx.globalAlpha = 0.5;
+              ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
+              ctx.fillRect(en.x - en.width/2, en.y, en.width, en.height);
+              ctx.restore();
+            }
+          } else {
+            ctx.drawImage(enemyImg, en.x - en.width / 2, en.y, en.width, en.height);
+          }
+        });
+
+        // Draw score
+        ctx.fillStyle = '#fff';
+        ctx.font = '16px sans-serif';
+        ctx.fillText('Score: ' + score, 10, 20);
+        
+        // Draw power-up timer if active
+        if (powerUpActive) {
+          ctx.fillStyle = '#0f0';
+          ctx.fillText('POWER-UP: ' + Math.ceil(powerUpTimeLeft / 1000) + 's', 10, 45);
+        } else if (powerUpObtained) {
+          // Show that power-up has been used for this game
+          ctx.fillStyle = '#888'; // Gray color
+          ctx.fillText('POWER-UP USED', 10, 45);
+        }
+      }
+
+      function gameLoop(timestamp) {
+        const dt = (timestamp - lastTime) / 1000;
+        lastTime = timestamp;
+        if (!gameOver && !victoryAchieved) {
+          update(dt);
+          draw();
+          requestAnimationFrame(gameLoop);
+        } else if (gameOver) {
+          // Show game over screen instead of drawing text on canvas
+          showGameOverScreen();
+        }
+        // Victory screen is handled separately
+      }
+
+      // Start game only after all images load
+      let imagesLoaded = 0;
+      const totalImages = 6; // playerImg, enemyImg, enemy2Img, backgroundImg, explosionImg, powerUpImg
+
+      function imageLoaded() {
+        imagesLoaded++;
+        if (imagesLoaded === totalImages) {
+          initGame();
+          requestAnimationFrame(gameLoop);
+        }
+      }
+
+      playerImg.onload = imageLoaded;
+      enemyImg.onload = imageLoaded;
+      enemy2Img.onload = imageLoaded;
+      backgroundImg.onload = imageLoaded;
+      explosionImg.onload = imageLoaded;
+      powerUpImg.onload = imageLoaded;
+
+      // Create and show victory screen with animation
+      function showVictoryScreen() {
+        // Create container for victory screen if it doesn't exist
+        let victoryContainer = document.getElementById('victoryContainer');
+        
+        if (!victoryContainer) {
+          victoryContainer = document.createElement('div');
+          victoryContainer.id = 'victoryContainer';
+          
+          // Style the container with initial position above viewport for animation
+          Object.assign(victoryContainer.style, {
+            position: 'absolute',
+            top: '-100%', // Start above the viewport
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            padding: '20px',
+            borderRadius: '10px',
+            textAlign: 'center',
+            zIndex: '100',
+            width: '80%',
+            maxWidth: '600px',
+            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)', // Add swing effect
+            transformOrigin: 'top center' // Pivot from top center
+          });
+          
+          // Create heading
+          const heading = document.createElement('h1');
+          heading.textContent = 'Great Shooting!';
+          heading.style.color = '#4CAF50'; // Green text for victory
+          
+          // Create GIF container with proper aspect ratio (smaller size)
+          const gifContainer = document.createElement('div');
+          Object.assign(gifContainer.style, {
+            position: 'relative',
+            width: '75%', // 25% smaller
+            paddingBottom: '32.25%', // 75% of the original 43% to maintain aspect ratio
+            height: '0',
+            overflow: 'hidden',
+            margin: '20px auto', // Center horizontally
+            borderRadius: '10px' // Rounded corners
+          });
+          
+          // Create iframe for GIF
+          const iframe = document.createElement('iframe');
+          iframe.src = 'https://giphy.com/embed/GsxvM6bSeZOBvJ4T9K';
+          Object.assign(iframe.style, {
+            position: 'absolute',
+            top: '0',
+            left: '0',
+            width: '100%',
+            height: '100%',
+            border: 'none'
+          });
+          iframe.frameBorder = '0';
+          iframe.className = 'giphy-embed';
+          iframe.allowFullscreen = true;
+          
+          // Create play again button
+          const playAgainBtn = document.createElement('button');
+          playAgainBtn.textContent = 'PLAY AGAIN';
+          Object.assign(playAgainBtn.style, {
+            padding: '10px 20px',
+            fontSize: '18px',
+            backgroundColor: '#4CAF50', // Green button for victory
+            color: 'white',
+            border: 'none',
+            borderRadius: '5px',
+            cursor: 'pointer',
+            marginTop: '10px',
+            transition: 'transform 0.2s, background-color 0.2s',
+            boxShadow: '0 4px 8px rgba(0,0,0,0.3)'
+          });
+          
+          // Add hover effect to button
+          playAgainBtn.onmouseover = function() {
+            this.style.backgroundColor = '#5CBF60';
+            this.style.transform = 'scale(1.05)';
+          };
+          playAgainBtn.onmouseout = function() {
+            this.style.backgroundColor = '#4CAF50';
+            this.style.transform = 'scale(1)';
+          };
+          
+          // Add event listener to button
+          playAgainBtn.addEventListener('click', function() {
+            // Animate out before hiding
+            victoryContainer.style.top = '-100%';
+            setTimeout(() => {
+              victoryContainer.style.display = 'none';
+              initGame();
+              requestAnimationFrame(gameLoop);
+            }, 800); // Match the transition duration
+          });
+          
+          // Assemble the elements
+          gifContainer.appendChild(iframe);
+          victoryContainer.appendChild(heading);
+          victoryContainer.appendChild(gifContainer);
+          victoryContainer.appendChild(playAgainBtn);
+          
+          // Add to document
+          document.body.appendChild(victoryContainer);
+          
+          // Trigger animation after a small delay to ensure the initial state is rendered
+          setTimeout(() => {
+            victoryContainer.style.top = '50%';
+          }, 50);
+        } else {
+          // If it already exists, reset and animate it in
+          victoryContainer.style.top = '-100%';
+          victoryContainer.style.display = 'block';
+          
+          setTimeout(() => {
+            victoryContainer.style.top = '50%';
+          }, 50);
+        }
+      }
+
+      // Create and show game over screen with animation
+      function showGameOverScreen() {
+        // Create container for game over screen if it doesn't exist
+        let gameOverContainer = document.getElementById('gameOverContainer');
+        
+        if (!gameOverContainer) {
+          gameOverContainer = document.createElement('div');
+          gameOverContainer.id = 'gameOverContainer';
+          
+          // Style the container with initial position above viewport for animation
+          Object.assign(gameOverContainer.style, {
+            position: 'absolute',
+            top: '-100%', // Start above the viewport
+            left: '50%',
+            transform: 'translate(-50%, -50%)',
+            backgroundColor: 'rgba(0, 0, 0, 0.8)',
+            padding: '20px',
+            borderRadius: '10px',
+            textAlign: 'center',
+            zIndex: '100',
+            width: '80%',
+            maxWidth: '600px',
+            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)', // Add swing effect
+            transformOrigin: 'top center' // Pivot from top center
+          });
+          
+          // Create heading
+          const heading = document.createElement('h1');
+          heading.textContent = 'GAME OVER';
+          heading.style.color = '#ff0000'; // Red text for game over
+          
+          // Create GIF container (25% smaller)
+          const gifContainer = document.createElement('div');
+          Object.assign(gifContainer.style, {
+            position: 'relative',
+            width: '75%', // 25% smaller than before
+            paddingBottom: '75%', // Maintain square aspect ratio
+            height: '0',
+            overflow: 'hidden',
+            margin: '20px auto', // Center horizontally
+            borderRadius: '10px' // Rounded corners
+          });
+          
+          // Create iframe for GIF
+          const iframe = document.createElement('iframe');
+          iframe.src = 'https://giphy.com/embed/jWcypagX0tNtiup1pg';
+          Object.assign(iframe.style, {
+            position: 'absolute',
+            top: '0',
+            left: '0',
+            width: '100%',
+            height: '100%',
+            border: 'none'
+          });
+          iframe.frameBorder = '0';
+          iframe.className = 'giphy-embed';
+          iframe.allowFullscreen = true;
+          
+          // Create play again button
+          const playAgainBtn = document.createElement('button');
+          playAgainBtn.textContent = 'PLAY AGAIN';
+          Object.assign(playAgainBtn.style, {
+            padding: '10px 20px',
+            fontSize: '18px',
+            backgroundColor: '#ff4444', // Red button for game over
+            color: 'white',
+            border: 'none',
+            borderRadius: '5px',
+            cursor: 'pointer',
+            marginTop: '10px',
+            transition: 'transform 0.2s, background-color 0.2s',
+            boxShadow: '0 4px 8px rgba(0,0,0,0.3)'
+          });
+          
+          // Add hover effect to button
+          playAgainBtn.onmouseover = function() {
+            this.style.backgroundColor = '#ff6666';
+            this.style.transform = 'scale(1.05)';
+          };
+          playAgainBtn.onmouseout = function() {
+            this.style.backgroundColor = '#ff4444';
+            this.style.transform = 'scale(1)';
+          };
+          
+          // Add event listener to button
+          playAgainBtn.addEventListener('click', function() {
+            // Animate out before hiding
+            gameOverContainer.style.top = '-100%';
+            setTimeout(() => {
+              gameOverContainer.style.display = 'none';
+              initGame();
+              requestAnimationFrame(gameLoop);
+            }, 800); // Match the transition duration
+          });
+          
+          // Assemble the elements
+          gifContainer.appendChild(iframe);
+          gameOverContainer.appendChild(heading);
+          gameOverContainer.appendChild(gifContainer);
+          gameOverContainer.appendChild(playAgainBtn);
+          
+          // Add to document
+          document.body.appendChild(gameOverContainer);
+          
+          // Trigger animation after a small delay to ensure the initial state is rendered
+          setTimeout(() => {
+            gameOverContainer.style.top = '50%';
+          }, 50);
+        } else {
+          // If it already exists, reset and animate it in
+          gameOverContainer.style.top = '-100%';
+          gameOverContainer.style.display = 'block';
+          
+          setTimeout(() => {
+            gameOverContainer.style.top = '50%';
+          }, 50);
+        }
+      }
+
+      // Helper function to create explosion
+      function createExplosion(x, y) {
+        explosions.push({
+          x: x,
+          y: y,
+          width: 80,
+          height: 80,
+          opacity: 0,
+          fadeIn: true,
+          timeLeft: 500
+        });
+      }
+
+      // Add this new function to create a visual indicator of the explosion radius
+      function createExplosionRadius(x, y, radius) {
+        // Create a fading circle to show the explosion radius
+        explosions.push({
+          x: x,
+          y: y,
+          width: radius * 2, // Diameter
+          height: radius * 2, // Diameter
+          opacity: 0.3, // Semi-transparent
+          fadeIn: false, // No fade in, start at opacity
+          timeLeft: 300, // Very short duration
+          isRadius: true // Flag to identify this as a radius indicator
+        });
+      }
+
+      // Add this new function to create a hit effect (smaller than explosion)
+      function createHitEffect(x, y) {
+        explosions.push({
+          x: x,
+          y: y,
+          width: 40, // Smaller than full explosion
+          height: 40,
+          opacity: 0.7,
+          fadeIn: false, // Start at full opacity
+          timeLeft: 200, // Very short duration
+          isHit: true // Flag to identify this as a hit effect
+        });
+      }
+    })();
+  </script>
+</body>
+
+</html>
