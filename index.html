@@ -5,25 +5,46 @@
   <meta charset="UTF-8" />
   <title>Galaga Style Shooter</title>
   <style>
+    @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
+
     body {
       margin: 0;
       background: #000;
       color: #fff;
       text-align: center;
+      font-family: 'Orbitron', sans-serif;
+      overflow: hidden;
+    }
+
+    h1 {
+      color: #0ff;
+      text-shadow: 0 0 10px #0ff, 0 0 20px #0ff, 0 0 40px #08f;
+      font-size: 28px;
+      margin: 10px 0 5px;
+      letter-spacing: 3px;
+    }
+
+    p {
+      color: #8af;
+      font-size: 11px;
+      margin: 0 0 8px;
+      letter-spacing: 1px;
+      text-shadow: 0 0 5px #48f;
     }
 
     canvas {
       background: #000;
       display: block;
       margin: 0 auto;
+      border: 1px solid rgba(0, 255, 255, 0.15);
+      box-shadow: 0 0 20px rgba(0, 255, 255, 0.1), inset 0 0 20px rgba(0, 0, 0, 0.5);
     }
   </style>
 </head>
 
 <body>
-  <h1 style="color: white;">Galaga-Style Shooter Game</h1>
-  <p>Use ←/→ (Left/Right arrows) or A/D to move, and Spacebar (or ↑ Up arrow) to shoot. Press R to restart after Game
-    Over.</p>
+  <h1>Galaga-Style Shooter Game</h1>
+  <p>Use LEFT/RIGHT or A/D to move | SPACEBAR or UP to shoot | R to restart</p>
   <canvas id="gameCanvas" width="800" height="600"></canvas>
   <script>
     (function () {
@@ -35,7 +56,226 @@
       let spawnInterval, spawnTimer;
       let lastTime, lastShotTime;
       const shotInterval = 250;
-      const VICTORY_SCORE = 20; // Updated score needed to win (from 20 to 50)
+      const VICTORY_SCORE = 20;
+
+      // ==================== GRAPHICS SYSTEMS ====================
+
+      // --- Starfield parallax background ---
+      const STAR_LAYERS = [
+        { count: 80, speed: 15, maxSize: 1, color: 'rgba(255,255,255,0.3)' },
+        { count: 50, speed: 35, maxSize: 1.8, color: 'rgba(200,220,255,0.5)' },
+        { count: 30, speed: 65, maxSize: 2.5, color: 'rgba(180,200,255,0.8)' },
+        { count: 10, speed: 100, maxSize: 3.5, color: 'rgba(255,255,255,1)' }
+      ];
+      let starLayers = [];
+
+      function initStarfield() {
+        starLayers = STAR_LAYERS.map(layer => {
+          const stars = [];
+          for (let i = 0; i < layer.count; i++) {
+            stars.push({
+              x: Math.random() * canvas.width,
+              y: Math.random() * canvas.height,
+              size: 0.5 + Math.random() * layer.maxSize,
+              twinkle: Math.random() * Math.PI * 2,
+              twinkleSpeed: 1 + Math.random() * 3
+            });
+          }
+          return { ...layer, stars };
+        });
+      }
+
+      function updateStarfield(dt) {
+        starLayers.forEach(layer => {
+          layer.stars.forEach(star => {
+            star.y += layer.speed * dt;
+            star.twinkle += star.twinkleSpeed * dt;
+            if (star.y > canvas.height + 5) {
+              star.y = -5;
+              star.x = Math.random() * canvas.width;
+            }
+          });
+        });
+      }
+
+      function drawStarfield() {
+        starLayers.forEach(layer => {
+          layer.stars.forEach(star => {
+            const twinkleFactor = 0.5 + 0.5 * Math.sin(star.twinkle);
+            const alpha = twinkleFactor;
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = layer.color;
+            ctx.beginPath();
+            ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+            ctx.fill();
+            // Glow on brighter stars
+            if (star.size > 2) {
+              ctx.shadowColor = '#aaf';
+              ctx.shadowBlur = star.size * 3;
+              ctx.beginPath();
+              ctx.arc(star.x, star.y, star.size * 0.5, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          });
+        });
+      }
+
+      // --- Particle system ---
+      let particles = [];
+
+      function spawnParticles(x, y, count, config) {
+        for (let i = 0; i < count; i++) {
+          const angle = config.angle !== undefined
+            ? config.angle + (Math.random() - 0.5) * (config.spread || Math.PI * 2)
+            : Math.random() * Math.PI * 2;
+          const speed = (config.speedMin || 30) + Math.random() * ((config.speedMax || 150) - (config.speedMin || 30));
+          particles.push({
+            x, y,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed,
+            life: (config.lifeMin || 0.3) + Math.random() * ((config.lifeMax || 0.8) - (config.lifeMin || 0.3)),
+            maxLife: 0,
+            size: (config.sizeMin || 1) + Math.random() * ((config.sizeMax || 3) - (config.sizeMin || 1)),
+            color: config.colors[Math.floor(Math.random() * config.colors.length)],
+            drag: config.drag || 0.98,
+            gravity: config.gravity || 0,
+            shrink: config.shrink !== undefined ? config.shrink : true
+          });
+          particles[particles.length - 1].maxLife = particles[particles.length - 1].life;
+        }
+      }
+
+      function updateParticles(dt) {
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= p.drag;
+          p.vy *= p.drag;
+          p.vy += p.gravity * dt;
+          p.life -= dt;
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+          }
+        }
+      }
+
+      function drawParticles() {
+        particles.forEach(p => {
+          const lifeRatio = p.life / p.maxLife;
+          const size = p.shrink ? p.size * lifeRatio : p.size;
+          ctx.save();
+          ctx.globalAlpha = lifeRatio * 0.9;
+          ctx.fillStyle = p.color;
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = size * 3;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.5, size), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+
+      // --- Screen shake ---
+      let shakeAmount = 0;
+      let shakeDecay = 0.92;
+      let shakeOffsetX = 0;
+      let shakeOffsetY = 0;
+
+      function triggerShake(amount) {
+        shakeAmount = Math.max(shakeAmount, amount);
+      }
+
+      function updateShake() {
+        if (shakeAmount > 0.5) {
+          shakeOffsetX = (Math.random() - 0.5) * shakeAmount * 2;
+          shakeOffsetY = (Math.random() - 0.5) * shakeAmount * 2;
+          shakeAmount *= shakeDecay;
+        } else {
+          shakeAmount = 0;
+          shakeOffsetX = 0;
+          shakeOffsetY = 0;
+        }
+      }
+
+      // --- Bullet trails ---
+      let bulletTrails = [];
+
+      function updateBulletTrails(dt) {
+        for (let i = bulletTrails.length - 1; i >= 0; i--) {
+          bulletTrails[i].life -= dt;
+          if (bulletTrails[i].life <= 0) {
+            bulletTrails.splice(i, 1);
+          }
+        }
+      }
+
+      function addBulletTrail(x, y, isPowered) {
+        bulletTrails.push({
+          x, y,
+          life: 0.15,
+          maxLife: 0.15,
+          isPowered,
+          size: isPowered ? 6 : 2
+        });
+      }
+
+      function drawBulletTrails() {
+        bulletTrails.forEach(t => {
+          const alpha = (t.life / t.maxLife) * 0.5;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          if (t.isPowered) {
+            const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, t.size);
+            grad.addColorStop(0, 'rgba(100,255,100,0.8)');
+            grad.addColorStop(1, 'rgba(0,255,0,0)');
+            ctx.fillStyle = grad;
+          } else {
+            const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, t.size);
+            grad.addColorStop(0, 'rgba(255,255,100,0.8)');
+            grad.addColorStop(1, 'rgba(255,200,0,0)');
+            ctx.fillStyle = grad;
+          }
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, t.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+
+      // --- Enemy laser trails ---
+      let laserTrails = [];
+
+      function addLaserTrail(x, y) {
+        laserTrails.push({ x, y, life: 0.12, maxLife: 0.12 });
+      }
+
+      function updateLaserTrails(dt) {
+        for (let i = laserTrails.length - 1; i >= 0; i--) {
+          laserTrails[i].life -= dt;
+          if (laserTrails[i].life <= 0) laserTrails.splice(i, 1);
+        }
+      }
+
+      function drawLaserTrails() {
+        laserTrails.forEach(t => {
+          const alpha = (t.life / t.maxLife) * 0.4;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          const grad = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, 5);
+          grad.addColorStop(0, 'rgba(255,80,80,0.8)');
+          grad.addColorStop(1, 'rgba(255,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(t.x, t.y, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
+      }
+
+      // ==================== END GRAPHICS SYSTEMS ====================
 
       // Load images
       const playerImg = new Image();
@@ -44,36 +284,30 @@
       const enemyImg = new Image();
       enemyImg.src = 'updatedEnemyOrange.png';
 
-      // Add the new enemy ship image
       const enemy2Img = new Image();
       enemy2Img.src = 'enemy2Final.png';
 
-      // Enemy laser image
       const enemyLaserImg = new Image();
       enemyLaserImg.src = 'enemyLaser.png';
 
-      // Add background image
       const backgroundImg = new Image();
       backgroundImg.src = 'spaceBG.webp';
 
-      // Replace GIF with static explosion image
       const explosionImg = new Image();
       explosionImg.src = 'explosionLast.png';
 
-      // Add power-up image
       const powerUpImg = new Image();
       powerUpImg.src = 'powerUpFinal.png';
 
-      // Add enemy lasers array and explosions array
       let enemyLasers = [];
       let explosions = [];
       let powerUps = [];
       let powerUpActive = false;
       let powerUpTimeLeft = 0;
-      let powerUpObtained = false; // New flag to track if player has ever obtained a power-up
-      const POWER_UP_DURATION = 20000; // 20 seconds in milliseconds
-      const CHAIN_REACTION_RADIUS = 200; // 200 pixels radius for chain reaction
-      const POWER_UP_SPAWN_CHANCE = 0.20; // 20% chance to spawn a power-up
+      let powerUpObtained = false;
+      const POWER_UP_DURATION = 20000;
+      const CHAIN_REACTION_RADIUS = 200;
+      const POWER_UP_SPAWN_CHANCE = 0.20;
 
       function initGame() {
         player = {
@@ -85,37 +319,38 @@
         };
         bullets = [];
         enemies = [];
-        enemyLasers = []; // Initialize enemy lasers
-        explosions = []; // Initialize explosions
-        powerUps = []; // Initialize power-ups
+        enemyLasers = [];
+        explosions = [];
+        powerUps = [];
+        particles = [];
+        bulletTrails = [];
+        laserTrails = [];
         powerUpActive = false;
         powerUpTimeLeft = 0;
-        powerUpObtained = false; // Reset the flag when starting a new game
+        powerUpObtained = false;
         score = 0;
         keys = {};
         gameOver = false;
         victoryAchieved = false;
-        spawnInterval = 1500; // Increased from 1200 (20% slower spawning)
+        spawnInterval = 1500;
         spawnTimer = 0;
         lastTime = performance.now();
         lastShotTime = 0;
-        
-        // Handle victory container animation
+        shakeAmount = 0;
+        shakeOffsetX = 0;
+        shakeOffsetY = 0;
+        initStarfield();
+
         const victoryContainer = document.getElementById('victoryContainer');
         if (victoryContainer && victoryContainer.style.display !== 'none') {
-          victoryContainer.style.top = '-100%'; // Reset position
-          setTimeout(() => {
-            victoryContainer.style.display = 'none';
-          }, 800);
+          victoryContainer.style.top = '-100%';
+          setTimeout(() => { victoryContainer.style.display = 'none'; }, 800);
         }
-        
-        // Handle game over container animation
+
         const gameOverContainer = document.getElementById('gameOverContainer');
         if (gameOverContainer && gameOverContainer.style.display !== 'none') {
-          gameOverContainer.style.top = '-100%'; // Reset position
-          setTimeout(() => {
-            gameOverContainer.style.display = 'none';
-          }, 800);
+          gameOverContainer.style.top = '-100%';
+          setTimeout(() => { gameOverContainer.style.display = 'none'; }, 800);
         }
       }
 
@@ -125,29 +360,26 @@
         if ((gameOver || victoryAchieved) && (e.key === 'r' || e.key === 'R')) {
           const victoryContainer = document.getElementById('victoryContainer');
           if (victoryContainer) {
-            // Animate out before hiding
             victoryContainer.style.top = '-100%';
             setTimeout(() => {
               victoryContainer.style.display = 'none';
               initGame();
               requestAnimationFrame(gameLoop);
-            }, 800); // Match the transition duration
-            return; // Prevent double initialization
+            }, 800);
+            return;
           }
-          
+
           const gameOverContainer = document.getElementById('gameOverContainer');
           if (gameOverContainer) {
-            // Animate out before hiding
             gameOverContainer.style.top = '-100%';
             setTimeout(() => {
               gameOverContainer.style.display = 'none';
               initGame();
               requestAnimationFrame(gameLoop);
-            }, 800); // Match the transition duration
-            return; // Prevent double initialization
+            }, 800);
+            return;
           }
-          
-          // If neither container exists, just initialize the game
+
           initGame();
           requestAnimationFrame(gameLoop);
         }
@@ -156,12 +388,44 @@
       document.addEventListener('keyup', function (e) { keys[e.key] = false; });
 
       function update(dt) {
+        // Clamp dt to prevent physics explosions on tab refocus
+        dt = Math.min(dt, 0.05);
+
         let moveX = 0;
         if (keys['ArrowLeft'] || keys['a']) moveX -= player.speed * dt;
         if (keys['ArrowRight'] || keys['d']) moveX += player.speed * dt;
         player.x = Math.max(player.width / 2, Math.min(canvas.width - player.width / 2, player.x + moveX));
 
-        // Update power-up timer if active
+        // Update graphics systems
+        updateStarfield(dt);
+        updateParticles(dt);
+        updateBulletTrails(dt);
+        updateLaserTrails(dt);
+        updateShake();
+
+        // Engine thrust particles
+        if (!gameOver && !victoryAchieved) {
+          const thrustIntensity = (keys['ArrowLeft'] || keys['a'] || keys['ArrowRight'] || keys['d']) ? 3 : 1.5;
+          if (Math.random() < thrustIntensity * dt * 60) {
+            spawnParticles(
+              player.x + (Math.random() - 0.5) * 12,
+              player.y + player.height / 2 - 5,
+              1,
+              {
+                angle: Math.PI / 2,
+                spread: 0.4,
+                speedMin: 40, speedMax: 120,
+                lifeMin: 0.1, lifeMax: 0.35,
+                sizeMin: 1, sizeMax: 3.5,
+                colors: ['#ff6600', '#ff9933', '#ffcc00', '#ff4400', '#ffaa22'],
+                drag: 0.95,
+                gravity: 30
+              }
+            );
+          }
+        }
+
+        // Power-up timer
         if (powerUpActive) {
           powerUpTimeLeft -= dt * 1000;
           if (powerUpTimeLeft <= 0) {
@@ -169,27 +433,43 @@
           }
         }
 
-        // Different shooting behavior based on power-up status
+        // Shooting
         if ((keys[' '] || keys['ArrowUp'] || keys['w']) && performance.now() - lastShotTime > (powerUpActive ? 400 : shotInterval)) {
           if (powerUpActive) {
-            // Green bomb (wider)
-            bullets.push({ 
-              x: player.x, 
-              y: player.y - 20, 
-              width: 15, 
-              height: 15, 
+            bullets.push({
+              x: player.x,
+              y: player.y - 20,
+              width: 15,
+              height: 15,
               speed: 350,
-              isPowered: true 
+              isPowered: true
+            });
+            // Muzzle flash for powered shot
+            spawnParticles(player.x, player.y - 25, 8, {
+              angle: -Math.PI / 2, spread: 1.2,
+              speedMin: 50, speedMax: 150,
+              lifeMin: 0.1, lifeMax: 0.25,
+              sizeMin: 2, sizeMax: 5,
+              colors: ['#0f0', '#0a0', '#5f5', '#afa'],
+              drag: 0.9
             });
           } else {
-            // Regular bullet
-            bullets.push({ 
-              x: player.x, 
-              y: player.y - 20, 
-              width: 5, 
-              height: 12, 
+            bullets.push({
+              x: player.x,
+              y: player.y - 20,
+              width: 5,
+              height: 12,
               speed: 400,
-              isPowered: false 
+              isPowered: false
+            });
+            // Muzzle flash for normal shot
+            spawnParticles(player.x, player.y - 25, 4, {
+              angle: -Math.PI / 2, spread: 0.8,
+              speedMin: 30, speedMax: 100,
+              lifeMin: 0.05, lifeMax: 0.15,
+              sizeMin: 1, sizeMax: 3,
+              colors: ['#ff0', '#ffa', '#ff8'],
+              drag: 0.9
             });
           }
           lastShotTime = performance.now();
@@ -197,279 +477,310 @@
 
         // Update bullet positions
         for (let i = bullets.length - 1; i >= 0; i--) {
-          // Store previous position for collision detection
           let prevY = bullets[i].y;
-          
-          // Update position
+
+          // Add trail
+          addBulletTrail(bullets[i].x, bullets[i].y, bullets[i].isPowered);
+
           bullets[i].y -= bullets[i].speed * dt;
-          
-          // Check if bullet went off screen
+
           if (bullets[i].y + bullets[i].height < 0) {
             bullets.splice(i, 1);
             continue;
           }
-          
-          // Check for collision with power-ups
+
           let bulletRemoved = false;
           for (let j = powerUps.length - 1; j >= 0; j--) {
             let powerUp = powerUps[j];
-            
             if (
-              bullets[i].x - bullets[i].width/2 < powerUp.x + powerUp.width/2 &&
-              bullets[i].x + bullets[i].width/2 > powerUp.x - powerUp.width/2 &&
+              bullets[i].x - bullets[i].width / 2 < powerUp.x + powerUp.width / 2 &&
+              bullets[i].x + bullets[i].width / 2 > powerUp.x - powerUp.width / 2 &&
               bullets[i].y < powerUp.y + powerUp.height &&
               bullets[i].y + bullets[i].height > powerUp.y
             ) {
-              // Activate power-up
               powerUpActive = true;
               powerUpTimeLeft = POWER_UP_DURATION;
-              powerUpObtained = true; // Mark that player has obtained a power-up
-              
+              powerUpObtained = true;
+              // Power-up pickup burst
+              spawnParticles(powerUp.x, powerUp.y, 25, {
+                speedMin: 60, speedMax: 200,
+                lifeMin: 0.3, lifeMax: 0.7,
+                sizeMin: 2, sizeMax: 5,
+                colors: ['#0ff', '#0f0', '#5ff', '#afa', '#fff'],
+                drag: 0.95
+              });
               powerUps.splice(j, 1);
               bullets.splice(i, 1);
               bulletRemoved = true;
               break;
             }
           }
-          
+
           if (bulletRemoved) continue;
-          
-          // Check for collision with any enemy
+
           for (let j = enemies.length - 1; j >= 0; j--) {
             let en = enemies[j];
-            
-            // More precise collision detection that accounts for movement between frames
             if (
-              bullets[i].x - bullets[i].width/2 < en.x + en.width/2 &&
-              bullets[i].x + bullets[i].width/2 > en.x - en.width/2 &&
-              ((bullets[i].y < en.y + en.height && bullets[i].y > en.y) || 
-               (prevY > en.y + en.height && bullets[i].y < en.y + en.height))
+              bullets[i].x - bullets[i].width / 2 < en.x + en.width / 2 &&
+              bullets[i].x + bullets[i].width / 2 > en.x - en.width / 2 &&
+              ((bullets[i].y < en.y + en.height && bullets[i].y > en.y) ||
+                (prevY > en.y + en.height && bullets[i].y < en.y + en.height))
             ) {
-              // Reduce enemy health
               en.health--;
-              
-              // Create a small hit effect
               if (en.health > 0) {
-                // Just a small flash effect for a hit that doesn't destroy
                 createHitEffect(en.x, en.y);
-                
-                // Remove only the bullet
+                // Spark particles on hit
+                spawnParticles(bullets[i].x, bullets[i].y, 8, {
+                  speedMin: 40, speedMax: 120,
+                  lifeMin: 0.1, lifeMax: 0.3,
+                  sizeMin: 1, sizeMax: 3,
+                  colors: ['#ff0', '#f80', '#fff', '#f44'],
+                  drag: 0.92
+                });
                 bullets.splice(i, 1);
                 bulletRemoved = true;
                 break;
               }
-              
-              // If health is now 0, destroy the enemy
-              // Create explosion at enemy position
+
+              // Enemy destroyed - big explosion particles
               createExplosion(en.x, en.y);
-              
-              // Check if we should spawn a power-up
+              spawnParticles(en.x, en.y + en.height / 2, 30, {
+                speedMin: 50, speedMax: 250,
+                lifeMin: 0.3, lifeMax: 0.9,
+                sizeMin: 2, sizeMax: 6,
+                colors: ['#f80', '#ff0', '#f44', '#fa0', '#fff', '#ff6633'],
+                drag: 0.96,
+                gravity: 40
+              });
+              // Inner bright core
+              spawnParticles(en.x, en.y + en.height / 2, 10, {
+                speedMin: 20, speedMax: 80,
+                lifeMin: 0.1, lifeMax: 0.4,
+                sizeMin: 3, sizeMax: 7,
+                colors: ['#fff', '#ffa', '#ffd'],
+                drag: 0.9
+              });
+              triggerShake(6);
+
               if (Math.random() < POWER_UP_SPAWN_CHANCE && !powerUpObtained) {
                 powerUps.push({
-                  x: en.x,
-                  y: en.y,
-                  width: 40,
-                  height: 40,
+                  x: en.x, y: en.y,
+                  width: 40, height: 40,
                   speed: 50
                 });
               }
-              
-              // Store the position of the destroyed enemy for chain reaction
+
               const destroyedX = en.x;
               const destroyedY = en.y;
-              
-              // Remove the enemy and increment score
               enemies.splice(j, 1);
               score += 1;
-              
-              // If this is a powered bullet, check for chain reaction
+
               if (bullets[i].isPowered) {
-                // Add visual effect for the explosion radius
                 createExplosionRadius(destroyedX, destroyedY, CHAIN_REACTION_RADIUS);
-                
-                // Find all enemies within the chain reaction radius
-                let enemiesDestroyed = 0;
+                // Chain reaction shockwave particles
+                spawnParticles(destroyedX, destroyedY, 40, {
+                  speedMin: 100, speedMax: 350,
+                  lifeMin: 0.2, lifeMax: 0.6,
+                  sizeMin: 1, sizeMax: 4,
+                  colors: ['#0f0', '#0a0', '#5f5', '#afa', '#0ff'],
+                  drag: 0.97
+                });
+                triggerShake(12);
+
                 for (let k = enemies.length - 1; k >= 0; k--) {
                   let otherEnemy = enemies[k];
                   let distance = Math.sqrt(
-                    Math.pow(destroyedX - otherEnemy.x, 2) + 
+                    Math.pow(destroyedX - otherEnemy.x, 2) +
                     Math.pow(destroyedY - otherEnemy.y, 2)
                   );
-                  
                   if (distance <= CHAIN_REACTION_RADIUS) {
-                    // Chain reaction destroys enemies regardless of health
                     createExplosion(otherEnemy.x, otherEnemy.y);
-                    
-                    // Remove the enemy and increment score
+                    spawnParticles(otherEnemy.x, otherEnemy.y + otherEnemy.height / 2, 20, {
+                      speedMin: 50, speedMax: 200,
+                      lifeMin: 0.2, lifeMax: 0.7,
+                      sizeMin: 2, sizeMax: 5,
+                      colors: ['#0f0', '#ff0', '#f80', '#fff'],
+                      drag: 0.95, gravity: 30
+                    });
                     enemies.splice(k, 1);
                     score += 1;
-                    enemiesDestroyed++;
                   }
                 }
-                
-                // Log how many enemies were destroyed in the chain reaction
-                if (enemiesDestroyed > 0) {
-                  console.log(`Chain reaction destroyed ${enemiesDestroyed} additional enemies!`);
-                }
               }
-              
-              // Remove the bullet
+
               bullets.splice(i, 1);
               bulletRemoved = true;
-              
-              // Check for victory condition
+
               if (score >= VICTORY_SCORE) {
                 victoryAchieved = true;
                 showVictoryScreen();
               }
-              
               break;
             }
           }
-          
+
           if (bulletRemoved) continue;
         }
 
-        // Update power-ups
+        // Update power-ups with bobbing animation
         for (let i = powerUps.length - 1; i >= 0; i--) {
           powerUps[i].y += powerUps[i].speed * dt;
-          
-          // Remove if off screen
+          if (!powerUps[i].bobPhase) powerUps[i].bobPhase = Math.random() * Math.PI * 2;
+          powerUps[i].bobPhase += dt * 3;
+          // Sparkle particles around power-ups
+          if (Math.random() < dt * 8) {
+            spawnParticles(
+              powerUps[i].x + (Math.random() - 0.5) * 30,
+              powerUps[i].y + (Math.random() - 0.5) * 30,
+              1,
+              {
+                speedMin: 5, speedMax: 25,
+                lifeMin: 0.2, lifeMax: 0.5,
+                sizeMin: 1, sizeMax: 2.5,
+                colors: ['#0ff', '#0f0', '#fff'],
+                drag: 0.95
+              }
+            );
+          }
           if (powerUps[i].y > canvas.height) {
             powerUps.splice(i, 1);
           }
         }
 
-        // Update enemy positions and spawn new enemies
+        // Spawn enemies
         spawnTimer += dt * 1000;
         if (spawnTimer > spawnInterval) {
-          // Determine if this will be a regular or advanced enemy (20% chance for advanced)
           const isAdvancedEnemy = Math.random() < 0.2;
-          
           const enemy = {
             x: Math.random() * (canvas.width - 60) + 30,
             y: -50,
             width: 60,
             height: 60,
-            speed: isAdvancedEnemy ? 43 : 50, // Reduced from 48 to 43 (about 10% slower)
+            speed: isAdvancedEnemy ? 43 : 50,
             isAdvanced: isAdvancedEnemy,
             health: isAdvancedEnemy ? 2 : 1,
             lastShot: 0,
             shotInterval: isAdvancedEnemy ? (1000 + Math.random() * 1500) : 2000 + Math.random() * 3000,
             moveDirection: Math.random() > 0.5 ? 1 : -1,
             moveTimer: 0,
-            moveInterval: 1500
+            moveInterval: 1500,
+            glowPhase: Math.random() * Math.PI * 2
           };
-          
           enemies.push(enemy);
           spawnTimer = 0;
-          spawnInterval = Math.max(600, spawnInterval * 0.98); // Increased minimum from 500 to 600
+          spawnInterval = Math.max(600, spawnInterval * 0.98);
         }
 
-        // Update existing enemies
+        // Update enemies
         for (let j = enemies.length - 1; j >= 0; j--) {
           let enemy = enemies[j];
-          
-          // Basic vertical movement for all enemies
           enemy.y += enemy.speed * dt;
-          
-          // Advanced enemies have additional behaviors
+          enemy.glowPhase += dt * 2;
+
           if (enemy.isAdvanced) {
-            // Horizontal movement
             enemy.moveTimer += dt * 1000;
             if (enemy.moveTimer > enemy.moveInterval) {
-              enemy.moveDirection *= -1; // Change direction
+              enemy.moveDirection *= -1;
               enemy.moveTimer = 0;
             }
-            
-            // Move horizontally
             enemy.x += enemy.moveDirection * 50 * dt;
-            
-            // Keep within screen bounds
-            if (enemy.x < enemy.width/2) {
-              enemy.x = enemy.width/2;
+            if (enemy.x < enemy.width / 2) {
+              enemy.x = enemy.width / 2;
               enemy.moveDirection = 1;
-            } else if (enemy.x > canvas.width - enemy.width/2) {
-              enemy.x = canvas.width - enemy.width/2;
+            } else if (enemy.x > canvas.width - enemy.width / 2) {
+              enemy.x = canvas.width - enemy.width / 2;
               enemy.moveDirection = -1;
             }
-            
-            // Shooting logic for advanced enemies
+
             enemy.lastShot += dt * 1000;
             if (enemy.lastShot > enemy.shotInterval) {
               enemyLasers.push({
                 x: enemy.x,
-                y: enemy.y + enemy.height/2,
+                y: enemy.y + enemy.height / 2,
                 width: 3,
                 height: 10,
                 speed: 200
               });
+              // Enemy muzzle flash
+              spawnParticles(enemy.x, enemy.y + enemy.height / 2, 4, {
+                angle: Math.PI / 2, spread: 0.6,
+                speedMin: 20, speedMax: 60,
+                lifeMin: 0.05, lifeMax: 0.15,
+                sizeMin: 1, sizeMax: 3,
+                colors: ['#f44', '#f88', '#f00'],
+                drag: 0.9
+              });
               enemy.lastShot = 0;
             }
           }
-          
-          // Remove enemies that go off screen
+
           if (enemy.y > canvas.height) {
             enemies.splice(j, 1);
           }
         }
-        
+
         // Update enemy lasers
         for (let i = enemyLasers.length - 1; i >= 0; i--) {
           let laser = enemyLasers[i];
-          
-          // Move laser down
+          addLaserTrail(laser.x, laser.y);
           laser.y += laser.speed * dt;
-          
-          // Remove if off screen
+
           if (laser.y > canvas.height) {
             enemyLasers.splice(i, 1);
             continue;
           }
-          
-          // Check collision with player
+
           if (
-            laser.x - laser.width/2 < player.x + player.width/2 &&
-            laser.x + laser.width/2 > player.x - player.width/2 &&
-            laser.y < player.y + player.height/2 &&
-            laser.y + laser.height > player.y - player.height/2
+            laser.x - laser.width / 2 < player.x + player.width / 2 &&
+            laser.x + laser.width / 2 > player.x - player.width / 2 &&
+            laser.y < player.y + player.height / 2 &&
+            laser.y + laser.height > player.y - player.height / 2
           ) {
+            // Player death explosion
+            spawnParticles(player.x, player.y, 50, {
+              speedMin: 50, speedMax: 300,
+              lifeMin: 0.4, lifeMax: 1.2,
+              sizeMin: 2, sizeMax: 7,
+              colors: ['#0af', '#08f', '#fff', '#0ff', '#48f', '#f80'],
+              drag: 0.96, gravity: 30
+            });
+            triggerShake(15);
             gameOver = true;
             break;
           }
         }
 
-        // Check for player-enemy collisions
+        // Player-enemy collisions
         for (let j = 0; j < enemies.length; j++) {
           let en = enemies[j];
-          if (player.x < en.x + en.width/2 && 
-              player.x + player.width > en.x - en.width/2 && 
-              player.y < en.y + en.height && 
-              player.y + player.height > en.y) {
+          if (player.x < en.x + en.width / 2 &&
+            player.x + player.width > en.x - en.width / 2 &&
+            player.y < en.y + en.height &&
+            player.y + player.height > en.y) {
+            spawnParticles(player.x, player.y, 50, {
+              speedMin: 50, speedMax: 300,
+              lifeMin: 0.4, lifeMax: 1.2,
+              sizeMin: 2, sizeMax: 7,
+              colors: ['#0af', '#08f', '#fff', '#0ff', '#48f', '#f80'],
+              drag: 0.96, gravity: 30
+            });
+            triggerShake(15);
             gameOver = true;
           }
         }
 
-        // Update explosions with fade in/out effect
+        // Update explosions with fade
         for (let i = explosions.length - 1; i >= 0; i--) {
           let explosion = explosions[i];
           explosion.timeLeft -= dt * 1000;
-          
-          // Handle fade in/out transitions
           if (explosion.fadeIn) {
-            // Very fast fade in (over ~50ms)
-            explosion.opacity = Math.min(1, explosion.opacity + dt * 20); 
-            if (explosion.opacity >= 1) {
-              explosion.fadeIn = false;
-            }
+            explosion.opacity = Math.min(1, explosion.opacity + dt * 20);
+            if (explosion.opacity >= 1) explosion.fadeIn = false;
           } else {
-            // Start fade out during the last 300ms
             if (explosion.timeLeft < 300) {
               explosion.opacity = Math.max(0, explosion.timeLeft / 300);
             }
           }
-          
-          // Remove when animation is complete
           if (explosion.timeLeft <= 0) {
             explosions.splice(i, 1);
           }
@@ -477,110 +788,301 @@
       }
 
       function draw() {
-        // Draw background image
+        ctx.save();
+        ctx.translate(shakeOffsetX, shakeOffsetY);
+
+        // Background: space image + starfield overlay
         if (backgroundImg.complete) {
           ctx.drawImage(backgroundImg, 0, 0, canvas.width, canvas.height);
+          // Darken slightly so stars show through
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
         } else {
-          // Fallback to black if image isn't loaded yet
           ctx.fillStyle = '#000';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
+        drawStarfield();
 
-        // Draw power-ups
+        // Draw bullet trails (behind bullets)
+        drawBulletTrails();
+
+        // Draw laser trails
+        drawLaserTrails();
+
+        // Draw power-ups with glow and bobbing
         powerUps.forEach(powerUp => {
-          ctx.drawImage(powerUpImg, 
-            powerUp.x - powerUp.width/2, 
-            powerUp.y - powerUp.height/2, 
-            powerUp.width, 
-            powerUp.height);
-        });
-
-        // Draw explosions with opacity for fade effect
-        explosions.forEach(explosion => {
-          // Save current context state
+          const bob = Math.sin(powerUp.bobPhase || 0) * 4;
           ctx.save();
-          // Set global alpha for transparency
-          ctx.globalAlpha = explosion.opacity;
-          
-          if (explosion.isRadius) {
-            // Draw explosion radius as a semi-transparent green circle
-            ctx.fillStyle = 'rgba(0, 255, 0, 0.2)';
-            ctx.beginPath();
-            ctx.arc(explosion.x, explosion.y, explosion.width/2, 0, Math.PI * 2);
-            ctx.fill();
-          } else if (explosion.isHit) {
-            // Draw hit effect as a white flash
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
-            ctx.beginPath();
-            ctx.arc(explosion.x, explosion.y, explosion.width/2, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            // Draw the regular explosion image
-            ctx.drawImage(explosionImg, 
-              explosion.x - explosion.width/2, 
-              explosion.y - explosion.height/2, 
-              explosion.width, 
-              explosion.height);
-          }
-          
-          // Restore context state
+          // Outer glow
+          ctx.shadowColor = '#0ff';
+          ctx.shadowBlur = 20 + Math.sin((powerUp.bobPhase || 0) * 2) * 8;
+          ctx.drawImage(powerUpImg,
+            powerUp.x - powerUp.width / 2,
+            powerUp.y - powerUp.height / 2 + bob,
+            powerUp.width,
+            powerUp.height);
           ctx.restore();
         });
 
-        // Draw player ship
-        ctx.drawImage(playerImg, player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
-
-        // Draw bullets (regular or powered)
-        bullets.forEach(b => {
-          if (b.isPowered) {
-            // Draw green bomb
-            ctx.fillStyle = '#0f0';
+        // Draw explosions
+        explosions.forEach(explosion => {
+          ctx.save();
+          ctx.globalAlpha = explosion.opacity;
+          if (explosion.isRadius) {
+            // Animated shockwave ring
+            const progress = 1 - (explosion.timeLeft / 300);
+            const radius = explosion.width / 2 * progress;
+            const grad = ctx.createRadialGradient(
+              explosion.x, explosion.y, radius * 0.7,
+              explosion.x, explosion.y, radius
+            );
+            grad.addColorStop(0, 'rgba(0, 255, 100, 0)');
+            grad.addColorStop(0.7, 'rgba(0, 255, 100, 0.15)');
+            grad.addColorStop(1, 'rgba(0, 255, 100, 0.3)');
+            ctx.fillStyle = grad;
             ctx.beginPath();
-            ctx.arc(b.x, b.y, b.width/2, 0, Math.PI * 2);
+            ctx.arc(explosion.x, explosion.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+            // Bright ring edge
+            ctx.strokeStyle = `rgba(100, 255, 150, ${0.5 * explosion.opacity})`;
+            ctx.lineWidth = 2;
+            ctx.stroke();
+          } else if (explosion.isHit) {
+            // Bright hit flash
+            const grad = ctx.createRadialGradient(
+              explosion.x, explosion.y, 0,
+              explosion.x, explosion.y, explosion.width / 2
+            );
+            grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+            grad.addColorStop(0.4, 'rgba(255,200,100,0.5)');
+            grad.addColorStop(1, 'rgba(255,100,50,0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(explosion.x, explosion.y, explosion.width / 2, 0, Math.PI * 2);
             ctx.fill();
           } else {
-            // Draw regular yellow bullet
-            ctx.fillStyle = '#ff0';
-            ctx.fillRect(b.x - b.width / 2, b.y, b.width, b.height);
+            // Explosion with glow
+            ctx.shadowColor = '#f80';
+            ctx.shadowBlur = 25;
+            ctx.drawImage(explosionImg,
+              explosion.x - explosion.width / 2,
+              explosion.y - explosion.height / 2,
+              explosion.width,
+              explosion.height);
           }
+          ctx.restore();
         });
-        
-        // Draw enemy lasers
-        ctx.fillStyle = '#f00'; // Red lasers
-        enemyLasers.forEach(laser => ctx.fillRect(laser.x - laser.width/2, laser.y, laser.width, laser.height));
 
-        // Draw enemies with the appropriate sprite and health indicator for advanced enemies
+        // Draw player ship with engine glow
+        if (!gameOver) {
+          ctx.save();
+          // Engine glow underneath ship
+          const engineGrad = ctx.createRadialGradient(
+            player.x, player.y + player.height / 2 + 2, 2,
+            player.x, player.y + player.height / 2 + 2, 20
+          );
+          engineGrad.addColorStop(0, 'rgba(255,150,30,0.7)');
+          engineGrad.addColorStop(0.5, 'rgba(255,80,0,0.3)');
+          engineGrad.addColorStop(1, 'rgba(255,50,0,0)');
+          ctx.fillStyle = engineGrad;
+          ctx.beginPath();
+          ctx.arc(player.x, player.y + player.height / 2 + 2, 20, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Ship ambient glow
+          ctx.shadowColor = '#08f';
+          ctx.shadowBlur = 15;
+          ctx.drawImage(playerImg, player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
+          ctx.restore();
+        }
+
+        // Draw bullets with glow
+        bullets.forEach(b => {
+          ctx.save();
+          if (b.isPowered) {
+            // Glowing green powered bullet
+            ctx.shadowColor = '#0f0';
+            ctx.shadowBlur = 15;
+            const grad = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.width / 2 + 3);
+            grad.addColorStop(0, '#fff');
+            grad.addColorStop(0.3, '#5f5');
+            grad.addColorStop(1, 'rgba(0,255,0,0)');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.width / 2 + 3, 0, Math.PI * 2);
+            ctx.fill();
+            // Core
+            ctx.fillStyle = '#afa';
+            ctx.beginPath();
+            ctx.arc(b.x, b.y, b.width / 4, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Glowing yellow bullet
+            ctx.shadowColor = '#ff0';
+            ctx.shadowBlur = 10;
+            const grad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.height);
+            grad.addColorStop(0, '#fff');
+            grad.addColorStop(0.5, '#ff0');
+            grad.addColorStop(1, '#f80');
+            ctx.fillStyle = grad;
+            ctx.fillRect(b.x - b.width / 2, b.y, b.width, b.height);
+            // Bright tip
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(b.x - b.width / 2, b.y, b.width, 2);
+          }
+          ctx.restore();
+        });
+
+        // Draw enemy lasers with glow
+        enemyLasers.forEach(laser => {
+          ctx.save();
+          ctx.shadowColor = '#f00';
+          ctx.shadowBlur = 12;
+          // Outer glow
+          const grad = ctx.createLinearGradient(laser.x, laser.y, laser.x, laser.y + laser.height);
+          grad.addColorStop(0, '#f44');
+          grad.addColorStop(0.5, '#f00');
+          grad.addColorStop(1, '#f44');
+          ctx.fillStyle = grad;
+          ctx.fillRect(laser.x - laser.width / 2 - 1, laser.y, laser.width + 2, laser.height);
+          // Core
+          ctx.fillStyle = '#faa';
+          ctx.fillRect(laser.x - laser.width / 4, laser.y, laser.width / 2, laser.height);
+          ctx.restore();
+        });
+
+        // Draw enemies with glow aura
         enemies.forEach(en => {
+          ctx.save();
+          const glowIntensity = 8 + Math.sin(en.glowPhase) * 4;
+
           if (en.isAdvanced) {
+            // Purple/red aura for advanced enemies
+            ctx.shadowColor = '#f0f';
+            ctx.shadowBlur = glowIntensity + 5;
             ctx.drawImage(enemy2Img, en.x - en.width / 2, en.y, en.width, en.height);
-            
-            // Draw health indicator for advanced enemies
+
             if (en.health < 2) {
-              // Draw a damage indicator (red overlay) when health is reduced
-              ctx.save();
-              ctx.globalAlpha = 0.5;
-              ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
-              ctx.fillRect(en.x - en.width/2, en.y, en.width, en.height);
-              ctx.restore();
+              // Damage sparks
+              ctx.globalAlpha = 0.4 + Math.sin(en.glowPhase * 5) * 0.3;
+              ctx.fillStyle = 'rgba(255, 50, 0, 0.3)';
+              ctx.fillRect(en.x - en.width / 2, en.y, en.width, en.height);
+              // Smoke particles from damaged enemy
+              if (Math.random() < dt * 10) {
+                spawnParticles(
+                  en.x + (Math.random() - 0.5) * en.width * 0.6,
+                  en.y + Math.random() * en.height,
+                  1,
+                  {
+                    angle: -Math.PI / 2, spread: 0.8,
+                    speedMin: 10, speedMax: 40,
+                    lifeMin: 0.2, lifeMax: 0.5,
+                    sizeMin: 2, sizeMax: 4,
+                    colors: ['#555', '#333', '#888', '#f40'],
+                    drag: 0.95, gravity: -20
+                  }
+                );
+              }
             }
           } else {
+            // Orange aura for basic enemies
+            ctx.shadowColor = '#f80';
+            ctx.shadowBlur = glowIntensity;
             ctx.drawImage(enemyImg, en.x - en.width / 2, en.y, en.width, en.height);
           }
+          ctx.restore();
         });
 
-        // Draw score
+        // Draw particles on top
+        drawParticles();
+
+        // --- HUD ---
+        drawHUD();
+
+        ctx.restore(); // End screen shake transform
+      }
+
+      function drawHUD() {
+        // Score with glow
+        ctx.save();
+        ctx.shadowColor = '#0ff';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#0ff';
+        ctx.font = 'bold 18px Orbitron, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('SCORE', 15, 25);
+        ctx.shadowBlur = 4;
         ctx.fillStyle = '#fff';
-        ctx.font = '16px sans-serif';
-        ctx.fillText('Score: ' + score, 10, 20);
-        
-        // Draw power-up timer if active
+        ctx.font = 'bold 24px Orbitron, sans-serif';
+        ctx.fillText('' + score, 15, 52);
+        ctx.restore();
+
+        // Victory target indicator
+        ctx.save();
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        ctx.font = '11px Orbitron, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('TARGET: ' + VICTORY_SCORE, 15, 70);
+        // Progress bar
+        const barWidth = 100;
+        const barHeight = 4;
+        const barX = 15;
+        const barY = 76;
+        const progress = Math.min(score / VICTORY_SCORE, 1);
+        ctx.fillStyle = 'rgba(255,255,255,0.1)';
+        ctx.fillRect(barX, barY, barWidth, barHeight);
+        const barGrad = ctx.createLinearGradient(barX, barY, barX + barWidth * progress, barY);
+        barGrad.addColorStop(0, '#0ff');
+        barGrad.addColorStop(1, '#0af');
+        ctx.fillStyle = barGrad;
+        ctx.shadowColor = '#0ff';
+        ctx.shadowBlur = 6;
+        ctx.fillRect(barX, barY, barWidth * progress, barHeight);
+        ctx.restore();
+
+        // Power-up status
         if (powerUpActive) {
-          ctx.fillStyle = '#0f0';
-          ctx.fillText('POWER-UP: ' + Math.ceil(powerUpTimeLeft / 1000) + 's', 10, 45);
+          ctx.save();
+          const timeRatio = powerUpTimeLeft / POWER_UP_DURATION;
+          // Power-up bar background
+          const puBarX = canvas.width - 170;
+          const puBarY = 15;
+          const puBarWidth = 155;
+          const puBarHeight = 18;
+
+          ctx.fillStyle = 'rgba(0,0,0,0.5)';
+          ctx.strokeStyle = 'rgba(0,255,100,0.5)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(puBarX - 2, puBarY - 2, puBarWidth + 4, puBarHeight + 4, 4);
+          ctx.fill();
+          ctx.stroke();
+
+          // Bar fill
+          const puGrad = ctx.createLinearGradient(puBarX, puBarY, puBarX + puBarWidth * timeRatio, puBarY);
+          puGrad.addColorStop(0, '#0f0');
+          puGrad.addColorStop(1, '#0a0');
+          ctx.shadowColor = '#0f0';
+          ctx.shadowBlur = 10;
+          ctx.fillStyle = puGrad;
+          ctx.beginPath();
+          ctx.roundRect(puBarX, puBarY, puBarWidth * timeRatio, puBarHeight, 3);
+          ctx.fill();
+
+          // Label
+          ctx.shadowBlur = 4;
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 11px Orbitron, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('POWER ' + Math.ceil(powerUpTimeLeft / 1000) + 's', puBarX + puBarWidth / 2, puBarY + 14);
+          ctx.restore();
         } else if (powerUpObtained) {
-          // Show that power-up has been used for this game
-          ctx.fillStyle = '#888'; // Gray color
-          ctx.fillText('POWER-UP USED', 10, 45);
+          ctx.save();
+          ctx.fillStyle = 'rgba(100,100,100,0.4)';
+          ctx.font = '11px Orbitron, sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText('POWER DEPLETED', canvas.width - 15, 28);
+          ctx.restore();
         }
       }
 
@@ -592,15 +1094,22 @@
           draw();
           requestAnimationFrame(gameLoop);
         } else if (gameOver) {
-          // Show game over screen instead of drawing text on canvas
-          showGameOverScreen();
+          // Continue updating particles/effects briefly for death animation
+          updateParticles(Math.min(dt, 0.05));
+          updateShake();
+          draw();
+          // Check if death particles are mostly done
+          if (particles.length > 5) {
+            requestAnimationFrame(gameLoop);
+          } else {
+            showGameOverScreen();
+          }
         }
-        // Victory screen is handled separately
       }
 
       // Start game only after all images load
       let imagesLoaded = 0;
-      const totalImages = 6; // playerImg, enemyImg, enemy2Img, backgroundImg, explosionImg, powerUpImg
+      const totalImages = 6;
 
       function imageLoaded() {
         imagesLoaded++;
@@ -617,283 +1126,244 @@
       explosionImg.onload = imageLoaded;
       powerUpImg.onload = imageLoaded;
 
-      // Create and show victory screen with animation
+      // Victory screen
       function showVictoryScreen() {
-        // Create container for victory screen if it doesn't exist
         let victoryContainer = document.getElementById('victoryContainer');
-        
+
         if (!victoryContainer) {
           victoryContainer = document.createElement('div');
           victoryContainer.id = 'victoryContainer';
-          
-          // Style the container with initial position above viewport for animation
           Object.assign(victoryContainer.style, {
             position: 'absolute',
-            top: '-100%', // Start above the viewport
+            top: '-100%',
             left: '50%',
             transform: 'translate(-50%, -50%)',
-            backgroundColor: 'rgba(0, 0, 0, 0.8)',
-            padding: '20px',
-            borderRadius: '10px',
+            backgroundColor: 'rgba(0, 10, 20, 0.9)',
+            padding: '25px',
+            borderRadius: '12px',
             textAlign: 'center',
             zIndex: '100',
             width: '80%',
             maxWidth: '600px',
-            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)', // Add swing effect
-            transformOrigin: 'top center' // Pivot from top center
+            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)',
+            transformOrigin: 'top center',
+            border: '1px solid rgba(0,255,100,0.3)',
+            boxShadow: '0 0 40px rgba(0,255,100,0.2), inset 0 0 30px rgba(0,255,100,0.05)'
           });
-          
-          // Create heading
+
           const heading = document.createElement('h1');
           heading.textContent = 'Great Shooting!';
-          heading.style.color = '#4CAF50'; // Green text for victory
-          
-          // Create GIF container with proper aspect ratio (smaller size)
+          Object.assign(heading.style, {
+            color: '#4CAF50',
+            fontFamily: 'Orbitron, sans-serif',
+            textShadow: '0 0 15px #4CAF50, 0 0 30px #2a8a2e',
+            letterSpacing: '3px'
+          });
+
           const gifContainer = document.createElement('div');
           Object.assign(gifContainer.style, {
             position: 'relative',
-            width: '75%', // 25% smaller
-            paddingBottom: '32.25%', // 75% of the original 43% to maintain aspect ratio
+            width: '75%',
+            paddingBottom: '32.25%',
             height: '0',
             overflow: 'hidden',
-            margin: '20px auto', // Center horizontally
-            borderRadius: '10px' // Rounded corners
+            margin: '20px auto',
+            borderRadius: '10px',
+            boxShadow: '0 0 20px rgba(0,255,100,0.2)'
           });
-          
-          // Create iframe for GIF
+
           const iframe = document.createElement('iframe');
           iframe.src = 'https://giphy.com/embed/GsxvM6bSeZOBvJ4T9K';
           Object.assign(iframe.style, {
-            position: 'absolute',
-            top: '0',
-            left: '0',
-            width: '100%',
-            height: '100%',
-            border: 'none'
+            position: 'absolute', top: '0', left: '0',
+            width: '100%', height: '100%', border: 'none'
           });
           iframe.frameBorder = '0';
           iframe.className = 'giphy-embed';
           iframe.allowFullscreen = true;
-          
-          // Create play again button
+
           const playAgainBtn = document.createElement('button');
           playAgainBtn.textContent = 'PLAY AGAIN';
           Object.assign(playAgainBtn.style, {
-            padding: '10px 20px',
-            fontSize: '18px',
-            backgroundColor: '#4CAF50', // Green button for victory
-            color: 'white',
-            border: 'none',
+            padding: '12px 30px',
+            fontSize: '16px',
+            fontFamily: 'Orbitron, sans-serif',
+            backgroundColor: 'transparent',
+            color: '#4CAF50',
+            border: '2px solid #4CAF50',
             borderRadius: '5px',
             cursor: 'pointer',
-            marginTop: '10px',
-            transition: 'transform 0.2s, background-color 0.2s',
-            boxShadow: '0 4px 8px rgba(0,0,0,0.3)'
+            marginTop: '15px',
+            transition: 'all 0.3s',
+            boxShadow: '0 0 15px rgba(76,175,80,0.3)',
+            letterSpacing: '2px'
           });
-          
-          // Add hover effect to button
-          playAgainBtn.onmouseover = function() {
-            this.style.backgroundColor = '#5CBF60';
-            this.style.transform = 'scale(1.05)';
-          };
-          playAgainBtn.onmouseout = function() {
+          playAgainBtn.onmouseover = function () {
             this.style.backgroundColor = '#4CAF50';
-            this.style.transform = 'scale(1)';
+            this.style.color = '#000';
+            this.style.transform = 'scale(1.05)';
+            this.style.boxShadow = '0 0 25px rgba(76,175,80,0.5)';
           };
-          
-          // Add event listener to button
-          playAgainBtn.addEventListener('click', function() {
-            // Animate out before hiding
+          playAgainBtn.onmouseout = function () {
+            this.style.backgroundColor = 'transparent';
+            this.style.color = '#4CAF50';
+            this.style.transform = 'scale(1)';
+            this.style.boxShadow = '0 0 15px rgba(76,175,80,0.3)';
+          };
+          playAgainBtn.addEventListener('click', function () {
             victoryContainer.style.top = '-100%';
             setTimeout(() => {
               victoryContainer.style.display = 'none';
               initGame();
               requestAnimationFrame(gameLoop);
-            }, 800); // Match the transition duration
+            }, 800);
           });
-          
-          // Assemble the elements
+
           gifContainer.appendChild(iframe);
           victoryContainer.appendChild(heading);
           victoryContainer.appendChild(gifContainer);
           victoryContainer.appendChild(playAgainBtn);
-          
-          // Add to document
           document.body.appendChild(victoryContainer);
-          
-          // Trigger animation after a small delay to ensure the initial state is rendered
-          setTimeout(() => {
-            victoryContainer.style.top = '50%';
-          }, 50);
+          setTimeout(() => { victoryContainer.style.top = '50%'; }, 50);
         } else {
-          // If it already exists, reset and animate it in
           victoryContainer.style.top = '-100%';
           victoryContainer.style.display = 'block';
-          
-          setTimeout(() => {
-            victoryContainer.style.top = '50%';
-          }, 50);
+          setTimeout(() => { victoryContainer.style.top = '50%'; }, 50);
         }
       }
 
-      // Create and show game over screen with animation
+      // Game over screen
       function showGameOverScreen() {
-        // Create container for game over screen if it doesn't exist
         let gameOverContainer = document.getElementById('gameOverContainer');
-        
+
         if (!gameOverContainer) {
           gameOverContainer = document.createElement('div');
           gameOverContainer.id = 'gameOverContainer';
-          
-          // Style the container with initial position above viewport for animation
           Object.assign(gameOverContainer.style, {
             position: 'absolute',
-            top: '-100%', // Start above the viewport
+            top: '-100%',
             left: '50%',
             transform: 'translate(-50%, -50%)',
-            backgroundColor: 'rgba(0, 0, 0, 0.8)',
-            padding: '20px',
-            borderRadius: '10px',
+            backgroundColor: 'rgba(20, 0, 0, 0.9)',
+            padding: '25px',
+            borderRadius: '12px',
             textAlign: 'center',
             zIndex: '100',
             width: '80%',
             maxWidth: '600px',
-            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)', // Add swing effect
-            transformOrigin: 'top center' // Pivot from top center
+            transition: 'top 0.8s cubic-bezier(.36,.07,.19,.97)',
+            transformOrigin: 'top center',
+            border: '1px solid rgba(255,50,50,0.3)',
+            boxShadow: '0 0 40px rgba(255,50,50,0.2), inset 0 0 30px rgba(255,0,0,0.05)'
           });
-          
-          // Create heading
+
           const heading = document.createElement('h1');
           heading.textContent = 'GAME OVER';
-          heading.style.color = '#ff0000'; // Red text for game over
-          
-          // Create GIF container (25% smaller)
+          Object.assign(heading.style, {
+            color: '#ff0000',
+            fontFamily: 'Orbitron, sans-serif',
+            textShadow: '0 0 15px #f00, 0 0 30px #a00',
+            letterSpacing: '5px'
+          });
+
           const gifContainer = document.createElement('div');
           Object.assign(gifContainer.style, {
             position: 'relative',
-            width: '75%', // 25% smaller than before
-            paddingBottom: '75%', // Maintain square aspect ratio
+            width: '75%',
+            paddingBottom: '75%',
             height: '0',
             overflow: 'hidden',
-            margin: '20px auto', // Center horizontally
-            borderRadius: '10px' // Rounded corners
+            margin: '20px auto',
+            borderRadius: '10px',
+            boxShadow: '0 0 20px rgba(255,50,50,0.2)'
           });
-          
-          // Create iframe for GIF
+
           const iframe = document.createElement('iframe');
           iframe.src = 'https://giphy.com/embed/jWcypagX0tNtiup1pg';
           Object.assign(iframe.style, {
-            position: 'absolute',
-            top: '0',
-            left: '0',
-            width: '100%',
-            height: '100%',
-            border: 'none'
+            position: 'absolute', top: '0', left: '0',
+            width: '100%', height: '100%', border: 'none'
           });
           iframe.frameBorder = '0';
           iframe.className = 'giphy-embed';
           iframe.allowFullscreen = true;
-          
-          // Create play again button
+
           const playAgainBtn = document.createElement('button');
           playAgainBtn.textContent = 'PLAY AGAIN';
           Object.assign(playAgainBtn.style, {
-            padding: '10px 20px',
-            fontSize: '18px',
-            backgroundColor: '#ff4444', // Red button for game over
-            color: 'white',
-            border: 'none',
+            padding: '12px 30px',
+            fontSize: '16px',
+            fontFamily: 'Orbitron, sans-serif',
+            backgroundColor: 'transparent',
+            color: '#ff4444',
+            border: '2px solid #ff4444',
             borderRadius: '5px',
             cursor: 'pointer',
-            marginTop: '10px',
-            transition: 'transform 0.2s, background-color 0.2s',
-            boxShadow: '0 4px 8px rgba(0,0,0,0.3)'
+            marginTop: '15px',
+            transition: 'all 0.3s',
+            boxShadow: '0 0 15px rgba(255,68,68,0.3)',
+            letterSpacing: '2px'
           });
-          
-          // Add hover effect to button
-          playAgainBtn.onmouseover = function() {
-            this.style.backgroundColor = '#ff6666';
-            this.style.transform = 'scale(1.05)';
-          };
-          playAgainBtn.onmouseout = function() {
+          playAgainBtn.onmouseover = function () {
             this.style.backgroundColor = '#ff4444';
-            this.style.transform = 'scale(1)';
+            this.style.color = '#000';
+            this.style.transform = 'scale(1.05)';
+            this.style.boxShadow = '0 0 25px rgba(255,68,68,0.5)';
           };
-          
-          // Add event listener to button
-          playAgainBtn.addEventListener('click', function() {
-            // Animate out before hiding
+          playAgainBtn.onmouseout = function () {
+            this.style.backgroundColor = 'transparent';
+            this.style.color = '#ff4444';
+            this.style.transform = 'scale(1)';
+            this.style.boxShadow = '0 0 15px rgba(255,68,68,0.3)';
+          };
+          playAgainBtn.addEventListener('click', function () {
             gameOverContainer.style.top = '-100%';
             setTimeout(() => {
               gameOverContainer.style.display = 'none';
               initGame();
               requestAnimationFrame(gameLoop);
-            }, 800); // Match the transition duration
+            }, 800);
           });
-          
-          // Assemble the elements
+
           gifContainer.appendChild(iframe);
           gameOverContainer.appendChild(heading);
           gameOverContainer.appendChild(gifContainer);
           gameOverContainer.appendChild(playAgainBtn);
-          
-          // Add to document
           document.body.appendChild(gameOverContainer);
-          
-          // Trigger animation after a small delay to ensure the initial state is rendered
-          setTimeout(() => {
-            gameOverContainer.style.top = '50%';
-          }, 50);
+          setTimeout(() => { gameOverContainer.style.top = '50%'; }, 50);
         } else {
-          // If it already exists, reset and animate it in
           gameOverContainer.style.top = '-100%';
           gameOverContainer.style.display = 'block';
-          
-          setTimeout(() => {
-            gameOverContainer.style.top = '50%';
-          }, 50);
+          setTimeout(() => { gameOverContainer.style.top = '50%'; }, 50);
         }
       }
 
-      // Helper function to create explosion
       function createExplosion(x, y) {
         explosions.push({
-          x: x,
-          y: y,
-          width: 80,
-          height: 80,
-          opacity: 0,
-          fadeIn: true,
+          x, y,
+          width: 80, height: 80,
+          opacity: 0, fadeIn: true,
           timeLeft: 500
         });
       }
 
-      // Add this new function to create a visual indicator of the explosion radius
       function createExplosionRadius(x, y, radius) {
-        // Create a fading circle to show the explosion radius
         explosions.push({
-          x: x,
-          y: y,
-          width: radius * 2, // Diameter
-          height: radius * 2, // Diameter
-          opacity: 0.3, // Semi-transparent
-          fadeIn: false, // No fade in, start at opacity
-          timeLeft: 300, // Very short duration
-          isRadius: true // Flag to identify this as a radius indicator
+          x, y,
+          width: radius * 2, height: radius * 2,
+          opacity: 0.3, fadeIn: false,
+          timeLeft: 300,
+          isRadius: true
         });
       }
 
-      // Add this new function to create a hit effect (smaller than explosion)
       function createHitEffect(x, y) {
         explosions.push({
-          x: x,
-          y: y,
-          width: 40, // Smaller than full explosion
-          height: 40,
-          opacity: 0.7,
-          fadeIn: false, // Start at full opacity
-          timeLeft: 200, // Very short duration
-          isHit: true // Flag to identify this as a hit effect
+          x, y,
+          width: 40, height: 40,
+          opacity: 0.7, fadeIn: false,
+          timeLeft: 200,
+          isHit: true
         });
       }
     })();
